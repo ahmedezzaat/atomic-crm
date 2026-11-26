@@ -69,6 +69,7 @@ export const CompanyInfo = ({ record }: { record: Company }) => {
     !record.website &&
     !record.linkedin_url &&
     !record.phone_number &&
+    !record.extra_phones?.length &&
     !record.email &&
     !sectorLabel
   ) {
@@ -110,6 +111,18 @@ export const CompanyInfo = ({ record }: { record: Company }) => {
         <div className="flex flex-row items-center gap-1 min-h-[24px]">
           <Phone className="w-4 h-4" />
           <TextField source="phone_number" />
+        </div>
+      )}
+      {!!record.extra_phones?.length && (
+        <div className="flex flex-row items-start gap-1">
+          <Phone className="mt-0.5 w-4 h-4 shrink-0" />
+          <div className="flex max-h-40 flex-col overflow-y-auto">
+            {record.extra_phones.map((phone) => (
+              <span key={phone} dir="ltr">
+                {phone}
+              </span>
+            ))}
+          </div>
         </div>
       )}
       {record.email && (

@@ -2,6 +2,7 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { supabaseAdmin } from "../_shared/supabaseAdmin.ts";
 import { getSecret } from "../_shared/integrationSecrets.ts";
 import { downloadMedia, normalizePhone } from "../_shared/whatsapp.ts";
+import { companyIdByPhone } from "../_shared/phones.ts";
 
 // Meta WhatsApp webhook. GET answers Meta's verification handshake; POST
 // delivers customer replies and delivery statuses, signed with the app secret.
@@ -54,16 +55,9 @@ async function handleEcho(echo: any) {
   if (!phone) return;
   const text =
     echo.type === "text" ? String(echo.text?.body ?? "") : `[${echo.type}]`;
-  const { data: companies } = await supabaseAdmin
-    .from("companies")
-    .select("id,phone_number")
-    .not("phone_number", "is", null)
-    .limit(5000);
-  const company = (companies ?? []).find(
-    (c) => normalizePhone(c.phone_number) === phone,
-  );
+  const companyId = await companyIdByPhone(phone);
   const { error } = await supabaseAdmin.from("whatsapp_messages").insert({
-    company_id: company?.id ?? null,
+    company_id: companyId,
     phone,
     direction: "out",
     body: text,
@@ -184,15 +178,15 @@ async function handleMessage(message: any) {
   if (!phone) return;
   const text = messageText(message);
 
-  // The customer is matched to a company by phone number
-  const { data: companies } = await supabaseAdmin
-    .from("companies")
-    .select("id,name,sales_id,phone_number")
-    .not("phone_number", "is", null)
-    .limit(5000);
-  const company = (companies ?? []).find(
-    (c) => normalizePhone(c.phone_number) === phone,
-  );
+  // The customer is matched to a company by any of its phone numbers
+  const matchId = await companyIdByPhone(phone);
+  const { data: company } = matchId
+    ? await supabaseAdmin
+        .from("companies")
+        .select("id,name,sales_id")
+        .eq("id", matchId)
+        .maybeSingle()
+    : { data: null };
 
   const { data: saved, error } = await supabaseAdmin
     .from("whatsapp_messages")

@@ -99,7 +99,8 @@ select
     c.tags,
     c.whatsapp_opt_in,
     c.whatsapp_opted_out,
-    c.email
+    c.email,
+    c.extra_phones
 from public.companies c
     left join public.deals d on c.id = d.company_id
     left join public.contacts co on c.id = co.company_id

@@ -8,6 +8,7 @@ import {
   sendWelcome,
   whatsappConfigured,
 } from "../_shared/whatsapp.ts";
+import { companyIdByPhone } from "../_shared/phones.ts";
 
 // Lead intake. Two ways in:
 //  - the public "Request a demo" form (rate limited, lead source "website")
@@ -108,14 +109,14 @@ Deno.serve((req: Request) =>
     const note = str(body.message, 1000);
 
     // Already known? Do not duplicate, tell the account manager instead.
-    const { data: known } = await supabaseAdmin
-      .from("companies")
-      .select("id,name,phone_number,sales_id,whatsapp_opted_out")
-      .not("phone_number", "is", null)
-      .limit(10000);
-    const existing = (known ?? []).find(
-      (c) => normalizePhone(c.phone_number) === phone,
-    );
+    const knownId = await companyIdByPhone(phone);
+    const { data: existing } = knownId
+      ? await supabaseAdmin
+          .from("companies")
+          .select("id,name,sales_id,whatsapp_opted_out")
+          .eq("id", knownId)
+          .maybeSingle()
+      : { data: null };
     if (existing) {
       await supabaseAdmin.from("tasks").insert({
         company_id: existing.id,

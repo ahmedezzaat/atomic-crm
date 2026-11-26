@@ -5,6 +5,7 @@ import { AuthMiddleware, UserMiddleware } from "../_shared/authentication.ts";
 import { supabaseAdmin } from "../_shared/supabaseAdmin.ts";
 import { getSecret, setSecret } from "../_shared/integrationSecrets.ts";
 import { normalizePhone } from "../_shared/whatsapp.ts";
+import { companyPhones, fetchAll } from "../_shared/phones.ts";
 
 // "Find leads": search Google Maps (Places API, Text Search) for businesses and
 // import the ones the user ticks as companies. Prospects found this way have
@@ -213,17 +214,16 @@ Deno.serve((req: Request) =>
             );
           }
 
-          const { data: known } = await supabaseAdmin
-            .from("companies")
-            .select("name,phone_number")
-            .limit(20000);
-          const phones = new Set(
-            (known ?? [])
-              .map((c) => normalizePhone(c.phone_number))
-              .filter(Boolean),
+          const known = await fetchAll((from, to) =>
+            supabaseAdmin
+              .from("companies")
+              .select("name,phone_number,extra_phones")
+              .order("id")
+              .range(from, to),
           );
+          const phones = new Set<string | null>(known.flatMap(companyPhones));
           const names = new Set(
-            (known ?? []).map((c) => String(c.name).trim().toLowerCase()),
+            known.map((c) => String(c.name).trim().toLowerCase()),
           );
 
           const places = (data.places ?? [])
@@ -285,17 +285,16 @@ Deno.serve((req: Request) =>
           await ensureLeadSource();
           const tagId = segment ? await ensureTag(segment) : null;
 
-          const { data: known } = await supabaseAdmin
-            .from("companies")
-            .select("name,phone_number")
-            .limit(20000);
-          const phones = new Set(
-            (known ?? [])
-              .map((c) => normalizePhone(c.phone_number))
-              .filter(Boolean),
+          const known = await fetchAll((from, to) =>
+            supabaseAdmin
+              .from("companies")
+              .select("name,phone_number,extra_phones")
+              .order("id")
+              .range(from, to),
           );
+          const phones = new Set<string | null>(known.flatMap(companyPhones));
           const names = new Set(
-            (known ?? []).map((c) => String(c.name).trim().toLowerCase()),
+            known.map((c) => String(c.name).trim().toLowerCase()),
           );
 
           let created = 0;

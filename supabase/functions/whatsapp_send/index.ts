@@ -9,6 +9,7 @@ import {
   sendWelcome,
   whatsappConfigured,
 } from "../_shared/whatsapp.ts";
+import { companyPhones } from "../_shared/phones.ts";
 
 // Staff sends a WhatsApp message to a company from its profile:
 //   {company_id, text}      free text (works within 24 h of their last message)
@@ -167,7 +168,7 @@ Deno.serve(async (req: Request) =>
 
         const { data: company } = await supabaseAdmin
           .from("companies")
-          .select("id,name,phone_number,whatsapp_opted_out")
+          .select("id,name,phone_number,extra_phones,whatsapp_opted_out")
           .eq("id", companyId)
           .maybeSingle();
         if (!company) return createErrorResponse(404, "Company not found");
@@ -177,7 +178,37 @@ Deno.serve(async (req: Request) =>
             "This company asked not to be messaged",
           );
         }
-        const phone = normalizePhone(company.phone_number);
+        // A reply goes to the number that is being talked to: the one asked for,
+        // else the one that last wrote to us, else the main number. The welcome
+        // template always goes to the main number.
+        const numbers = companyPhones(company);
+        let phone: string | undefined = numbers[0];
+        if (!body.template) {
+          if (rawPhone) {
+            const { count } = await supabaseAdmin
+              .from("whatsapp_messages")
+              .select("id", { count: "exact", head: true })
+              .eq("company_id", companyId)
+              .eq("phone", rawPhone);
+            if (!numbers.includes(rawPhone) && !count) {
+              return createErrorResponse(
+                400,
+                "That number does not belong to this company",
+              );
+            }
+            phone = rawPhone;
+          } else {
+            const { data: lastIn } = await supabaseAdmin
+              .from("whatsapp_messages")
+              .select("phone")
+              .eq("company_id", companyId)
+              .eq("direction", "in")
+              .order("created_at", { ascending: false })
+              .limit(1)
+              .maybeSingle();
+            phone = lastIn?.phone ?? phone;
+          }
+        }
         if (!phone)
           return createErrorResponse(
             400,

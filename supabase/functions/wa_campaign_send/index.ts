@@ -11,10 +11,10 @@ import {
 import {
   type HeaderMedia,
   headerMediaFor,
-  normalizePhone,
   sendTemplate,
   whatsappConfigured,
 } from "../_shared/whatsapp.ts";
+import { companyPhones, fetchAll } from "../_shared/phones.ts";
 
 // WhatsApp campaigns: a template message sent in small daily batches.
 // Safety rules enforced here, not in the browser:
@@ -57,58 +57,68 @@ const many = (v?: Many): string[] =>
   (Array.isArray(v) ? v : v ? [v] : []).map(String).filter(Boolean);
 
 async function eligible(audience: Audience) {
-  let query = supabaseAdmin
-    .from("companies")
-    .select("id,name,phone_number,is_customer")
-    .not("phone_number", "is", null)
-    .eq("whatsapp_opted_out", false)
-    .order("id");
-  for (const key of [
-    "lead_source",
-    "city",
-    "country",
-    "competitor",
-    "sector",
-  ] as const) {
-    const values = many(audience[key]);
-    if (values.length) query = query.in(key, values);
-  }
-  const sizes = many(audience.size).map(Number);
-  if (sizes.length) query = query.in("size", sizes);
-  const salesIds = many(audience.sales_id).map(Number);
-  if (salesIds.length) query = query.in("sales_id", salesIds);
-  const tags = many(audience.tag).map(Number);
-  if (tags.length) query = query.overlaps("tags", tags);
-  const { data, error } = await query.limit(10000);
-  if (error) throw error;
+  const buildQuery = () => {
+    let query = supabaseAdmin
+      .from("companies")
+      .select("id,name,phone_number,extra_phones,is_customer")
+      .eq("whatsapp_opted_out", false)
+      .order("id");
+    for (const key of [
+      "lead_source",
+      "city",
+      "country",
+      "competitor",
+      "sector",
+    ] as const) {
+      const values = many(audience[key]);
+      if (values.length) query = query.in(key, values);
+    }
+    const sizes = many(audience.size).map(Number);
+    if (sizes.length) query = query.in("size", sizes);
+    const salesIds = many(audience.sales_id).map(Number);
+    if (salesIds.length) query = query.in("sales_id", salesIds);
+    const tags = many(audience.tag).map(Number);
+    if (tags.length) query = query.overlaps("tags", tags);
+    return query;
+  };
+  const data = await fetchAll((from, to) => buildQuery().range(from, to));
 
   // numbers that already received a WhatsApp message from us (failed ones can retry)
-  const { data: sent } = await supabaseAdmin
-    .from("whatsapp_messages")
-    .select("phone")
-    .eq("direction", "out")
-    .neq("status", "failed")
-    .limit(100000);
-  const already = new Set((sent ?? []).map((m) => m.phone));
+  const sent = await fetchAll((from, to) =>
+    supabaseAdmin
+      .from("whatsapp_messages")
+      .select("phone")
+      .eq("direction", "out")
+      .neq("status", "failed")
+      .order("id")
+      .range(from, to),
+  );
+  const already = new Set(sent.map((m) => m.phone));
 
   // companies that already have a deal or a subscription are not "new"
   const busy = new Set<number>();
   if (audience.new_only) {
-    const [{ data: deals }, { data: subs }] = await Promise.all([
-      supabaseAdmin.from("deals").select("company_id").limit(100000),
-      supabaseAdmin.from("subscriptions").select("company_id").limit(100000),
-    ]);
-    for (const d of deals ?? []) busy.add(d.company_id);
-    for (const sub of subs ?? []) busy.add(sub.company_id);
+    for (const table of ["deals", "subscriptions"]) {
+      const rows = await fetchAll((from, to) =>
+        supabaseAdmin
+          .from(table)
+          .select("company_id")
+          .order("id")
+          .range(from, to),
+      );
+      for (const r of rows) busy.add(r.company_id);
+    }
   }
 
+  // every number of a company gets the message, each number only once
   const seen = new Set<string>();
-  return (data ?? []).flatMap((c) => {
+  return data.flatMap((c) => {
     if (audience.new_only && (c.is_customer || busy.has(c.id))) return [];
-    const phone = normalizePhone(c.phone_number);
-    if (!phone || already.has(phone) || seen.has(phone)) return [];
-    seen.add(phone);
-    return [{ id: c.id as number, name: c.name as string, phone }];
+    return companyPhones(c).flatMap((phone) => {
+      if (already.has(phone) || seen.has(phone)) return [];
+      seen.add(phone);
+      return [{ id: c.id as number, name: c.name as string, phone }];
+    });
   });
 }
 
@@ -182,16 +192,19 @@ async function followupState(campaign: Campaign) {
   let waiting = 0;
   if (steps.length === 0) return { due, waiting };
 
-  const { data: rows } = await supabaseAdmin
-    .from("whatsapp_messages")
-    .select("phone,company_id,created_at,status,followup_step")
-    .eq("campaign_id", campaign.id)
-    .eq("direction", "out")
-    .neq("status", "failed")
-    .limit(100000);
-  type Row = NonNullable<typeof rows>[number];
+  const rows = await fetchAll((from, to) =>
+    supabaseAdmin
+      .from("whatsapp_messages")
+      .select("phone,company_id,created_at,status,followup_step")
+      .eq("campaign_id", campaign.id)
+      .eq("direction", "out")
+      .neq("status", "failed")
+      .order("id")
+      .range(from, to),
+  );
+  type Row = (typeof rows)[number];
   const byPhone = new Map<string, { first: Row; last: Row }>();
-  for (const row of rows ?? []) {
+  for (const row of rows) {
     const entry = byPhone.get(row.phone);
     if (!entry) byPhone.set(row.phone, { first: row, last: row });
     else {

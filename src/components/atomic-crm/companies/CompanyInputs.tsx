@@ -2,6 +2,7 @@ import { email, required, useRecordContext, useTranslate } from "ra-core";
 import { ReferenceArrayInput } from "@/components/admin/reference-array-input";
 import { ReferenceInput } from "@/components/admin/reference-input";
 import { TextInput } from "@/components/admin/text-input";
+import { TextArrayInput } from "@/components/admin/text-array-input";
 import { AutocompleteArrayInput } from "@/components/admin/autocomplete-array-input";
 import { SelectInput } from "@/components/admin/select-input";
 import { ArrayInput } from "@/components/admin/array-input";
@@ -87,6 +88,11 @@ const CompanyContactInputs = () => {
       </h6>
       <TextInput source="website" helperText={false} validate={isUrl} />
       <TextInput source="phone_number" helperText={false} />
+      <TextArrayInput
+        source="extra_phones"
+        label="Other phone numbers"
+        helperText="Type a number and press Enter"
+      />
       <TextInput
         source="email"
         type="email"

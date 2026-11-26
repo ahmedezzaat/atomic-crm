@@ -182,7 +182,7 @@ export const WhatsAppInbox = () => {
     current &&
     send(
       current.company_id
-        ? { company_id: current.company_id, text }
+        ? { company_id: current.company_id, phone: current.phone, text }
         : { phone: current.phone, text },
     );
 
