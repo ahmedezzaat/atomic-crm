@@ -322,6 +322,9 @@ create table public.whatsapp_messages (
     sales_id bigint,
     campaign_id bigint,
     followup_step smallint not null default 0,
+    media_path text,
+    media_mime text,
+    media_name text,
     constraint whatsapp_messages_direction_check check (direction in ('in', 'out')),
     constraint whatsapp_messages_status_check check (status in ('queued', 'sent', 'delivered', 'read', 'failed', 'received'))
 );

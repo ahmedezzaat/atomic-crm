@@ -8,6 +8,7 @@ import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 
+import { MessageBody } from "./MessageMedia";
 import { getSupabaseClient } from "../providers/supabase/supabase";
 
 type Message = {
@@ -16,6 +17,9 @@ type Message = {
   phone: string;
   direction: "in" | "out";
   body: string;
+  media_path?: string | null;
+  media_mime?: string | null;
+  media_name?: string | null;
   status: string;
   error: string | null;
   created_at: string;
@@ -355,9 +359,7 @@ export const WhatsAppInbox = () => {
                         : "self-start bg-muted"
                     }`}
                   >
-                    <p dir="auto" className="whitespace-pre-wrap">
-                      {m.body}
-                    </p>
+                    <MessageBody message={m} />
                     <p className="mt-1 text-[11px] opacity-70">
                       {new Date(m.created_at).toLocaleString()}
                       {m.direction === "out" ? ` · ${m.status}` : ""}

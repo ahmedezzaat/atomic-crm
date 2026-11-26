@@ -1,7 +1,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { supabaseAdmin } from "../_shared/supabaseAdmin.ts";
 import { getSecret } from "../_shared/integrationSecrets.ts";
-import { normalizePhone } from "../_shared/whatsapp.ts";
+import { downloadMedia, normalizePhone } from "../_shared/whatsapp.ts";
 
 // Meta WhatsApp webhook. GET answers Meta's verification handshake; POST
 // delivers customer replies and delivery statuses, signed with the app secret.
@@ -135,6 +135,50 @@ function messageText(message: any): string {
   }
 }
 
+const MEDIA_TYPES = ["audio", "image", "video", "document", "sticker"];
+
+const EXTENSIONS: Record<string, string> = {
+  "audio/ogg": "ogg",
+  "audio/mpeg": "mp3",
+  "audio/mp4": "m4a",
+  "audio/aac": "aac",
+  "audio/amr": "amr",
+  "image/jpeg": "jpg",
+  "image/png": "png",
+  "image/webp": "webp",
+  "video/mp4": "mp4",
+  "video/3gpp": "3gp",
+  "application/pdf": "pdf",
+};
+
+async function saveMedia(messageId: number, media: any) {
+  const file = await downloadMedia(String(media.id));
+  if ("error" in file) {
+    await supabaseAdmin
+      .from("whatsapp_messages")
+      .update({ error: `Could not get the file: ${file.error}`.slice(0, 300) })
+      .eq("id", messageId);
+    return;
+  }
+  // "audio/ogg; codecs=opus" -> "audio/ogg"
+  const mime = file.mime.split(";")[0].trim().toLowerCase();
+  const name = media.filename ? String(media.filename) : null;
+  const extension =
+    EXTENSIONS[mime] ?? name?.split(".").pop()?.replace(/\W/g, "") ?? "bin";
+  const path = `${messageId}/file.${extension}`;
+  const { error } = await supabaseAdmin.storage
+    .from("wa-media")
+    .upload(path, file.bytes, {
+      contentType: mime || "application/octet-stream",
+      upsert: true,
+    });
+  if (error) throw error;
+  await supabaseAdmin
+    .from("whatsapp_messages")
+    .update({ media_path: path, media_mime: mime, media_name: name })
+    .eq("id", messageId);
+}
+
 async function handleMessage(message: any) {
   const phone = normalizePhone(message.from);
   if (!phone) return;
@@ -150,18 +194,30 @@ async function handleMessage(message: any) {
     (c) => normalizePhone(c.phone_number) === phone,
   );
 
-  const { error } = await supabaseAdmin.from("whatsapp_messages").insert({
-    company_id: company?.id ?? null,
-    phone,
-    direction: "in",
-    body: text,
-    status: "received",
-    wa_message_id: message.id,
-  });
+  const { data: saved, error } = await supabaseAdmin
+    .from("whatsapp_messages")
+    .insert({
+      company_id: company?.id ?? null,
+      phone,
+      direction: "in",
+      body: text,
+      status: "received",
+      wa_message_id: message.id,
+    })
+    .select("id")
+    .single();
   if (error) {
     // 23505: Meta delivered this message twice; nothing more to do
     if (error.code !== "23505") console.error("whatsapp_webhook insert", error);
     return;
+  }
+  // copied in the background so Meta gets its answer straight away
+  if (MEDIA_TYPES.includes(message.type) && message[message.type]?.id) {
+    EdgeRuntime.waitUntil(
+      saveMedia(saved.id, message[message.type]).catch((e) =>
+        console.error("whatsapp_webhook media", e),
+      ),
+    );
   }
   if (!company) return;
 

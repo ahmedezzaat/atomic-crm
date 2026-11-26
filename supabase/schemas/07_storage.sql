@@ -12,3 +12,6 @@ create policy "Call recordings select" on storage.objects for select to authenti
 create policy "Call recordings insert" on storage.objects for insert to authenticated with check (bucket_id = 'call-recordings');
 create policy "Call recordings update" on storage.objects for update to authenticated using (bucket_id = 'call-recordings');
 create policy "Call recordings delete" on storage.objects for delete to authenticated using (bucket_id = 'call-recordings');
+
+-- WhatsApp media (private bucket created by the wa_media migration)
+create policy "WhatsApp media select" on storage.objects for select to authenticated using (bucket_id = 'wa-media');

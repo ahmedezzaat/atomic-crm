@@ -3,6 +3,7 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 
+import { MessageBody } from "../whatsapp/MessageMedia";
 import { getSupabaseClient } from "../providers/supabase/supabase";
 import type { Company } from "../types";
 
@@ -10,6 +11,9 @@ type WhatsAppMessage = {
   id: number;
   direction: "in" | "out";
   body: string;
+  media_path?: string | null;
+  media_mime?: string | null;
+  media_name?: string | null;
   status: string;
   error: string | null;
   created_at: string;
@@ -67,9 +71,7 @@ export const CompanyWhatsAppTab = ({ company }: { company: Company }) => {
                 : "self-start bg-muted"
             }`}
           >
-            <p dir="auto" className="whitespace-pre-wrap">
-              {m.body}
-            </p>
+            <MessageBody message={m} />
             <p className="mt-1 text-[11px] opacity-70">
               {new Date(m.created_at).toLocaleString()}
               {m.direction === "out" ? ` · ${m.status}` : ""}

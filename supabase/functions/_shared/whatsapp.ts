@@ -181,3 +181,25 @@ export async function sendWelcome(opts: {
   });
   return result;
 }
+
+export type MediaFile = { bytes: ArrayBuffer; mime: string };
+
+/** Downloads a file a customer sent. Meta only keeps it for about 30 days. */
+export async function downloadMedia(
+  mediaId: string,
+): Promise<MediaFile | { error: string }> {
+  const token = await getSecret("wa_access_token");
+  if (!token) return { error: "No WhatsApp access token is saved" };
+  const headers = { Authorization: `Bearer ${token}` };
+  const info = await fetch(`${API_BASE}/${mediaId}`, { headers });
+  const data = await info.json().catch(() => ({}));
+  if (!info.ok || !data.url) {
+    return { error: data?.error?.message ?? `Meta answered ${info.status}` };
+  }
+  const file = await fetch(data.url, { headers });
+  if (!file.ok) return { error: `Download failed (${file.status})` };
+  return {
+    bytes: await file.arrayBuffer(),
+    mime: String(data.mime_type ?? file.headers.get("content-type") ?? ""),
+  };
+}
