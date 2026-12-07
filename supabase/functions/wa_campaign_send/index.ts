@@ -53,27 +53,31 @@ const json = (body: unknown, status = 200) =>
     headers: { "Content-Type": "application/json", ...corsHeaders },
   });
 
-// Meta error 131049: it chose not to deliver a marketing message to this person.
-// Asking again soon only fails again and hurts the number's standing.
-const HELD_CODE = "131049";
-const HOLD_DAYS = 7;
+// Refusals where asking again soon only fails again, and the days to wait:
+//  131049  Meta chose not to deliver a marketing message to this person
+//  131026  the number cannot receive it (usually not on WhatsApp)
+const HOLD_DAYS: Record<string, number> = { "131049": 7, "131026": 90 };
 const FOLLOWUP_RETRY_HOURS = 24;
 const FOLLOWUP_MAX_FAILURES = 2;
 
-/** Numbers Meta refused recently; they are left alone for a week. */
+/** Numbers that were refused recently; they are left alone for a while. */
 async function heldNumbers() {
-  const since = new Date(Date.now() - HOLD_DAYS * 24 * 3600_000).toISOString();
-  const rows = await fetchAll((from, to) =>
-    supabaseAdmin
-      .from("whatsapp_messages")
-      .select("phone")
-      .eq("status", "failed")
-      .like("error", `${HELD_CODE}%`)
-      .gte("created_at", since)
-      .order("id")
-      .range(from, to),
-  );
-  return new Set(rows.map((r) => r.phone as string));
+  const held = new Set<string>();
+  for (const [code, days] of Object.entries(HOLD_DAYS)) {
+    const since = new Date(Date.now() - days * 24 * 3600_000).toISOString();
+    const rows = await fetchAll((from, to) =>
+      supabaseAdmin
+        .from("whatsapp_messages")
+        .select("phone")
+        .eq("status", "failed")
+        .like("error", `${code}%`)
+        .gte("created_at", since)
+        .order("id")
+        .range(from, to),
+    );
+    for (const r of rows) held.add(r.phone as string);
+  }
+  return held;
 }
 
 const many = (v?: Many): string[] =>
