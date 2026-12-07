@@ -53,6 +53,29 @@ const json = (body: unknown, status = 200) =>
     headers: { "Content-Type": "application/json", ...corsHeaders },
   });
 
+// Meta error 131049: it chose not to deliver a marketing message to this person.
+// Asking again soon only fails again and hurts the number's standing.
+const HELD_CODE = "131049";
+const HOLD_DAYS = 7;
+const FOLLOWUP_RETRY_HOURS = 24;
+const FOLLOWUP_MAX_FAILURES = 2;
+
+/** Numbers Meta refused recently; they are left alone for a week. */
+async function heldNumbers() {
+  const since = new Date(Date.now() - HOLD_DAYS * 24 * 3600_000).toISOString();
+  const rows = await fetchAll((from, to) =>
+    supabaseAdmin
+      .from("whatsapp_messages")
+      .select("phone")
+      .eq("status", "failed")
+      .like("error", `${HELD_CODE}%`)
+      .gte("created_at", since)
+      .order("id")
+      .range(from, to),
+  );
+  return new Set(rows.map((r) => r.phone as string));
+}
+
 const many = (v?: Many): string[] =>
   (Array.isArray(v) ? v : v ? [v] : []).map(String).filter(Boolean);
 
@@ -94,6 +117,7 @@ async function eligible(audience: Audience) {
       .range(from, to),
   );
   const already = new Set(sent.map((m) => m.phone));
+  for (const phone of await heldNumbers()) already.add(phone);
 
   // companies that already have a deal or a subscription are not "new"
   const busy = new Set<number>();
@@ -254,11 +278,40 @@ async function followupState(campaign: Campaign) {
     for (const d of deals ?? []) busy.add(d.company_id);
   }
 
+  // follow-ups that failed: without this they would be retried every hour
+  const failures = await fetchAll((from, to) =>
+    supabaseAdmin
+      .from("whatsapp_messages")
+      .select("phone,created_at")
+      .eq("campaign_id", campaign.id)
+      .eq("status", "failed")
+      .gt("followup_step", 0)
+      .order("id")
+      .range(from, to),
+  );
+  const failed = new Map<string, { count: number; latest: number }>();
+  for (const f of failures) {
+    const entry = failed.get(f.phone) ?? { count: 0, latest: 0 };
+    entry.count++;
+    entry.latest = Math.max(entry.latest, new Date(f.created_at).getTime());
+    failed.set(f.phone, entry);
+  }
+  const held = await heldNumbers();
+
   const now = Date.now();
   for (const [phone, { first, last }] of open) {
     const company = companies.get(first.company_id);
     if (!company || company.opted_out || busy.has(first.company_id)) continue;
     if (replied.has(phone)) continue;
+    const failure = failed.get(phone);
+    if (failure && failure.count >= FOLLOWUP_MAX_FAILURES) continue;
+    if (
+      held.has(phone) ||
+      (failure && now - failure.latest < FOLLOWUP_RETRY_HOURS * 3600_000)
+    ) {
+      waiting++;
+      continue;
+    }
     const step = steps[last.followup_step];
     const age = now - new Date(last.created_at).getTime();
     // Still "sent" (no delivery report yet): give the report a couple of hours
